@@ -1,0 +1,180 @@
+version: "3.8"
+
+services:
+  # MongoDB Database
+  mongodb:
+    image: mongo:7.0
+    container_name: legalchain-mongodb
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: legalchain123
+      MONGO_INITDB_DATABASE: legalchain-pro
+    "
+    volumes:
+      - mongodb_data:/data/db
+      - ./infrastructure/mongodb/init:/docker-entrypoint-initdb.d
+    networks:
+      - legalchain-network
+ports:
+      - "27017:27017
+  # Redis Cache
+  redis:
+    image: redis:7.2-alpine
+    container_name: legalchain-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - legalchain-network
+
+  # Backend API
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: legalchain-backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 1337
+      DATABASE_URI: mongodb://admin:legalchain123@mongodb:27017/legalchain-pro?authSource=admin
+      REDIS_URL: redis://redis:6379
+      PARSE_APP_ID: legalchain-pro-app-id
+      PARSE_MASTER_KEY: legalchain-pro-master-key
+      PARSE_SERVER_URL: http://localhost:1337/parse
+      PARSE_PUBLIC_SERVER_URL: http://localhost:1337/parse
+      FRONTEND_URL: http://localhost:5173
+      JWT_SECRET: legalchain-super-secret-jwt-key-2024
+    ports:
+      - "1337:1337"
+    depends_on:
+      - mongodb
+      - redis
+    volumes:
+      - ./backend/uploads:/app/uploads
+    networks:
+      - legalchain-network
+
+  # Frontend
+  frontend:
+    build:
+      context: ./frntend
+      dockerfile: Dockerfile
+    container_name: legalchain-frontend
+    restart: unless-stopped
+    environment:
+      VITE_API_URL: http://localhost:1337
+      VITE_PARSE_APP_ID: legalchain-pro-app-id
+      VITE_PARSE_SERVER_URL: http://localhost:1337/parse
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+    networks:
+      - legalchain-network
+
+  # AI Services
+  ai-services:
+    build:
+      context: ./ai-services
+      dockerfile: Dockerfile
+    container_name: legalchain-ai
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 3001
+      REDIS_URL: redis://redis:6379
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      AZURE_AI_KEY: ${AZURE_AI_KEY}
+      AZURE_AI_ENDPOINT: ${AZURE_AI_ENDPOINT}
+    ports:
+      - "3001:3001"
+    depends_on:
+      - redis
+    networks:
+      - legalchain-network
+
+  # Blockchain Service
+  blockchain-service:
+    build:
+      context: ./blockchain
+      dockerfile: Dockerfile
+    container_name: legalchain-blockchain
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 3002
+      ETHEREUM_RPC_URL: ${ETHEREUM_RPC_URL}
+      ETHEREUM_PRIVATE_KEY: ${ETHEREUM_PRIVATE_KEY}
+      CONTRACT_ADDRESS: ${CONTRACT_ADDRESS}
+    ports:
+      - "3002:3002"
+    networks:
+      - legalchain-network
+
+  # Nginx Reverse Proxy
+  nginx:
+    image: nginx:alpine
+    container_name: legalchain-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infrastructure/nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./infrastructure/nginx/ssl:/etc/nginx/ssl
+    depends_on:
+      - frontend
+      - backend
+      - ai-services
+      - blockchain-service
+    networks:
+      - legalchain-network
+
+  # Monitoring - Prometheus
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: legalchain-prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.console.libraries=/etc/prometheus/console_libraries"
+      - "--web.console.templates=/etc/prometheus/consoles"
+      - "--web.enable-lifecycle"
+    networks:
+      - legalchain-network
+
+  # Monitoring - Grafana
+  grafana:
+    image: grafana/grafana:latest
+    container_name: legalchain-grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: legalchain123
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infrastructure/grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./infrastructure/grafana/datasources:/etc/grafana/provisioning/datasources
+    networks:
+      - legalchain-network
+
+volumes:
+  mongodb_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:
+
+networks:
+  legalchain-network:
+    driver: bridge
